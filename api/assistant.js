@@ -6,6 +6,13 @@ import { geminiApiKey } from '../lib/secrets.js';
 
 const MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
 const MAX_MESSAGES = 20;
+const AI_TIMEOUT_MS = 27000;
+const ALTERNATE_PROVIDERS = [
+  { name: 'qwen', path: '/api/ai/qwen', parameter: 'prompt' },
+  { name: 'qwen-7b', path: '/api/ai/Qwen-7B', parameter: 'prompt' },
+  { name: 'freechatgpt', path: '/api/ai/freechatgpt-chat', parameter: 'q' },
+  { name: 'deepseek', path: '/api/ai/deepseek-chat', parameter: 'prompt' }
+];
 
 export const config = { maxDuration: 30 };
 
@@ -29,12 +36,52 @@ const messagesFrom = value => {
   return messages[0].role === 'user' && messages.at(-1).role === 'user' && alternating ? messages : null;
 };
 
-const gemini = async (contents, instruction, temperature, maxOutputTokens) => {
-  const key = geminiApiKey();
-  if (!key) return { error: 'مساعد الذكاء الاصطناعي غير مُعدّ بعد.' };
-  let response;
+const decodeResponse = async response => {
   try {
-    response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(MODEL)}:generateContent`, {
+    return await response.json();
+  } catch {
+    return null;
+  }
+};
+
+const responseText = data => {
+  const text = data?.candidates?.[0]?.content?.parts?.map(part => part.text || '').join('')
+    || data?.reply
+    || data?.answer
+    || data?.output
+    || '';
+  return typeof text === 'string' ? text.trim().slice(0, 30000) : '';
+};
+
+const parseJson = text => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    const start = text.indexOf('{');
+    const end = text.lastIndexOf('}');
+    if (start < 0 || end <= start) return null;
+    try {
+      return JSON.parse(text.slice(start, end + 1));
+    } catch {
+      return null;
+    }
+  }
+};
+
+const promptForProvider = (contents, instruction) => {
+  const history = contents.map(message => {
+    const role = message.role === 'model' ? 'المساعد' : 'المستخدم';
+    const text = message.parts.map(part => part.text || '').join('\n');
+    return `${role}:\n${text}`;
+  }).join('\n\n').slice(-12000);
+  return `${instruction}\n\nالمحادثة والطلب:\n${history}\n\nالتزم بالتعليمات، وأعد كائن JSON صالحًا فقط من دون Markdown.`;
+};
+
+const requestGemini = async (contents, instruction, temperature, maxOutputTokens, signal) => {
+  const key = geminiApiKey();
+  if (!key) return null;
+  try {
+    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(MODEL)}:generateContent`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
       body: JSON.stringify({
@@ -42,23 +89,56 @@ const gemini = async (contents, instruction, temperature, maxOutputTokens) => {
         contents,
         generationConfig: { temperature, responseMimeType: 'application/json', maxOutputTokens }
       }),
-      signal: AbortSignal.timeout(25000)
+      signal
     });
-  } catch {
-    return { error: 'تعذر الاتصال بخدمة الذكاء الاصطناعي، حاول مرة أخرى.' };
+    if (!response.ok) {
+      console.error('Gemini request failed:', response.status);
+      return null;
+    }
+    return parseJson(responseText(await decodeResponse(response)));
+  } catch (error) {
+    if (error.name !== 'AbortError' && error.name !== 'TimeoutError') console.error('Gemini request failed');
+    return null;
   }
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    console.error('Gemini request failed:', response.status, data?.error?.status || 'unknown');
-    return { error: 'حصلت مشكلة في خدمة الذكاء الاصطناعي، حاول مرة أخرى.' };
-  }
-  const text = data?.candidates?.[0]?.content?.parts?.map(part => part.text || '').join('');
-  if (!text) return { error: 'لم يصل رد من المساعد، حاول مرة أخرى.' };
+};
+
+const requestAlternate = async (provider, prompt, signal) => {
   try {
-    return { data: JSON.parse(text) };
-  } catch {
-    return { error: 'المساعد رجّع ردًا غير مفهوم، حاول صياغة الطلب مرة أخرى.' };
+    const url = new URL(`https://api.nezuko-wa.web.id${provider.path}`);
+    url.searchParams.set(provider.parameter, prompt);
+    const response = await fetch(url, { signal });
+    if (!response.ok) {
+      console.error(`AI provider ${provider.name} failed:`, response.status);
+      return null;
+    }
+    const data = await decodeResponse(response);
+    if (!data || data.success !== true) return null;
+    return responseText(data);
+  } catch (error) {
+    if (error.name !== 'AbortError' && error.name !== 'TimeoutError') console.error(`AI provider ${provider.name} failed`);
+    return null;
   }
+};
+
+const generate = async (contents, instruction, temperature, maxOutputTokens, { allowPlainText = false, accept = () => true } = {}) => {
+  const deadline = Date.now() + AI_TIMEOUT_MS;
+  const signalForRemainingTime = () => AbortSignal.timeout(Math.max(1, Math.min(6500, deadline - Date.now())));
+  const geminiResult = await requestGemini(contents, instruction, temperature, maxOutputTokens, signalForRemainingTime());
+  if (geminiResult && accept(geminiResult)) return { data: geminiResult, provider: 'gemini' };
+
+  const prompt = promptForProvider(contents, instruction);
+  for (const provider of ALTERNATE_PROVIDERS) {
+    if (deadline - Date.now() < 500) break;
+    const text = await requestAlternate(provider, prompt, signalForRemainingTime());
+    if (!text) continue;
+    const data = parseJson(text);
+    if (data && accept(data)) return { data, provider: provider.name };
+    if (allowPlainText) {
+      const plainText = { answer: text, quizId: null };
+      if (accept(plainText)) return { data: plainText, provider: provider.name };
+    }
+  }
+  return { error: 'كل خدمات الذكاء الاصطناعي غير متاحة حاليًا. حاول مرة أخرى بعد قليل.' };
 };
 
 const STUDENT_INSTRUCTION = `أنت مساعد تعليمي لطلاب منصة اختبارات رياضيات عربية. أجب بالعربية المصرية ببساطة وباختصار، وساعد في فهم الرياضيات واستخدام اختبارات الطالب المتاحة فقط. الموقع يعرض المراحل التعليمية والاختبارات المنشورة، وعند فتح اختبار يختار الطالب إجابة لكل سؤال ثم يكتب اسمه وفصله ويرسل الإجابات، وتظهر درجته بعد التسليم. إذا كان السؤال خارج الرياضيات أو استخدام الطالب للموقع، اعتذر باختصار. لا تقدم معلومات عن أقسام أو وظائف غير مخصصة للطالب، وإذا سُئلت عنها فاعتذر دون وصفها أو تأكيد تفاصيلها. لا تخترع بيانات عن الموقع أو اختبارات غير موجودة. اختر quizId فقط إذا كان هناك اختبار منشور مناسب بوضوح من القائمة أدناه؛ وإلا اجعله null. أعد JSON فقط بالشكل {"answer":"ردك","quizId":null}. قائمة الاختبارات المتاحة للطلاب:`;
@@ -78,7 +158,10 @@ export default handle(async (req, res) => {
     if (!await withinLimit(req, body.mode)) return res.status(429).json({ error: 'طلبات كثيرة في وقت قصير، حاول مرة أخرى بعد دقيقة.' });
     const quizzes = Object.values(await allQuizzes()).filter(quiz => quiz.published);
     const catalog = quizzes.map(quiz => `${quiz.id}: ${quiz.title} (${GRADES[quiz.grade] || 'مرحلة غير محددة'}، ${quiz.questions.length} سؤال)`).join('\n') || 'لا توجد اختبارات منشورة حاليًا.';
-    const result = await gemini(messages, `${STUDENT_INSTRUCTION}\n${catalog}`, 0.6, 1024);
+    const result = await generate(messages, `${STUDENT_INSTRUCTION}\n${catalog}`, 0.6, 1024, {
+      allowPlainText: true,
+      accept: data => typeof data.answer === 'string' && Boolean(data.answer.trim())
+    });
     if (result.error) return res.status(502).json({ error: result.error });
     const answer = typeof result.data.answer === 'string' ? result.data.answer.slice(0, 4000) : '';
     const quiz = quizzes.find(item => item.id === result.data.quizId);
@@ -98,7 +181,12 @@ export default handle(async (req, res) => {
     ...(draft ? [{ role: 'user', parts: [{ text: `المسودة الحالية التي طلب المعلم تعديلها:\n${draft}` }] }] : []),
     { role: 'user', parts: [{ text: `الصف: ${GRADES[grade]} (grade=${grade}). العدد المطلوب: ${count}. طلب المعلم: ${prompt}` }] }
   ];
-  const result = await gemini(contents, ADMIN_INSTRUCTION, 0.3, Math.min(8192, Math.max(1024, count * 180)));
+  const result = await generate(contents, ADMIN_INSTRUCTION, 0.3, Math.min(8192, Math.max(1024, count * 180)), {
+    accept: data => {
+      const quiz = validQuiz({ ...data, grade, published: false });
+      return Boolean(quiz && quiz.questions.length === count);
+    }
+  });
   if (result.error) return res.status(502).json({ error: result.error });
   const quiz = validQuiz({ ...result.data, grade, published: false });
   if (!quiz || quiz.questions.length !== count) {

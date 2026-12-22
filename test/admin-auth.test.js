@@ -172,6 +172,49 @@ describe('admin authentication', () => {
     assert.equal(JSON.stringify(geminiRequest.systemInstruction).includes('معلومات داخلية'), false);
   });
 
+  it('falls back to the Qwen API when Gemini is unavailable', async () => {
+    delete process.env.GEMINI_API_KEY;
+    delete process.env.API_KEY;
+    process.env.api_key = 'test-invalid-gemini-key';
+    process.env.KV_REST_API_URL = 'https://redis.test';
+    process.env.KV_REST_API_TOKEN = 'test-token';
+    let providerUrl;
+    let geminiCalled = false;
+    globalThis.fetch = async (url, options) => {
+      if (url === 'https://redis.test') {
+        const command = JSON.parse(options.body);
+        const result = command[0] === 'HVALS' ? [] : 1;
+        return new Response(JSON.stringify({ result }), { status: 200 });
+      }
+      if (String(url).startsWith('https://generativelanguage.googleapis.com/')) {
+        geminiCalled = true;
+        assert.equal(options.headers['x-goog-api-key'], 'test-invalid-gemini-key');
+        return new Response('{}', { status: 403 });
+      }
+      providerUrl = new URL(url);
+      return new Response(JSON.stringify({
+        success: true,
+        reply: JSON.stringify({ answer: 'الإجابة من Qwen', quizId: null })
+      }), { status: 200 });
+    };
+
+    const res = response();
+    await assistantApi({
+      method: 'POST',
+      headers: { 'x-real-ip': '192.0.2.3' },
+      body: { mode: 'student', messages: [{ role: 'user', text: 'ما ناتج ١ + ١؟' }] }
+    }, res);
+
+    assert.equal(geminiCalled, true);
+    assert.equal(providerUrl.origin, 'https://api.nezuko-wa.web.id');
+    assert.equal(providerUrl.pathname, '/api/ai/qwen');
+    assert.match(providerUrl.searchParams.get('prompt'), /ما ناتج ١ \+ ١/);
+    assert.equal(providerUrl.searchParams.has('key'), false);
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.answer, 'الإجابة من Qwen');
+    assert.equal(res.body.quiz, null);
+  });
+
   it('rejects malformed or non-alternating student chat history', async () => {
     const res = response();
     await assistantApi({
