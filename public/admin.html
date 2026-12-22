@@ -9,11 +9,28 @@
 <main>
 <h2>لوحة تحكم الأستاذ</h2>
 <form id="login">
-<input type="email" id="email" placeholder="بريدك الإلكتروني" required>
+<input type="password" id="password" placeholder="كلمة مرور الأدمن" autocomplete="current-password" required>
 <button class="btn">دخول</button>
 </form>
 <p id="msg" role="status"></p>
 <section id="panel" hidden>
+<button class="btn alt" id="logout" type="button">تسجيل الخروج</button>
+<section class="card">
+<h2>مساعد تجهيز الكويزات</h2>
+<p class="muted">المساعد يجهز مسودة فقط. راجع الأسئلة والإجابات، ثم وافق لإضافتها.</p>
+<select id="aiTarget"><option value="">إنشاء كويز جديد</option></select>
+<select id="aiGrade"></select>
+<input id="aiCount" type="number" min="1" max="50" value="10" aria-label="عدد الأسئلة">
+<textarea id="aiPrompt" rows="3" maxlength="2000" placeholder="اكتب موضوع الكويز والمستوى وأي تفاصيل مطلوبة..."></textarea>
+<button class="btn" id="aiGenerate" type="button">جهّز المسودة</button>
+<p id="aiStatus" role="status" class="muted"></p>
+<div id="aiPreview" hidden>
+<h3 id="aiTitle"></h3>
+<div id="aiQuestions"></div>
+<label><input type="checkbox" id="aiPublish" checked> انشر الكويز بعد الموافقة</label>
+<button class="btn" id="aiApprove" type="button">موافقة وإضافة الكويز</button>
+</div>
+</section>
 <button class="btn" id="create">+ إنشاء كويز جديد</button>
 <div id="quizList"></div>
 <h2 id="resultsTitle">النتائج</h2>
@@ -33,11 +50,32 @@
 </main>
 <script src="/common.js"></script>
 <script>
-let email = '';
 let data;
 let editing = '';
+let aiDraft = null;
 const api = async (method = 'GET', body) => {
-  const response = await fetch('/api/admin', { method, headers: { 'x-email': encodeURIComponent(email) }, body: body && JSON.stringify(body) });
+  const response = await fetch('/api/admin', {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : {},
+    body: body && JSON.stringify(body)
+  });
+  const json = await response.json();
+  if (!response.ok) {
+    if (response.status === 401) {
+      $('panel').hidden = true;
+      $('login').hidden = false;
+      $('password').value = '';
+    }
+    throw new Error(json.error);
+  }
+  return json;
+};
+const auth = async (method, body) => {
+  const response = await fetch('/api/admin-auth', {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : {},
+    body: body && JSON.stringify(body)
+  });
   const json = await response.json();
   if (!response.ok) throw new Error(json.error);
   return json;
@@ -56,6 +94,10 @@ const load = async () => {
   $('filter').replaceChildren(new Option('كل الكويزات', ''), ...data.quizzes.map(q => new Option(q.title, q.id)));
   $('filter').value = chosen;
   $('qGrade').replaceChildren(...Object.entries(data.grades).map(([id, name]) => new Option(name, id)));
+  const aiTarget = $('aiTarget').value;
+  $('aiTarget').replaceChildren(new Option('إنشاء كويز جديد', ''), ...data.quizzes.map(q => new Option(q.title, q.id)));
+  $('aiTarget').value = data.quizzes.some(q => q.id === aiTarget) ? aiTarget : '';
+  $('aiGrade').replaceChildren(...Object.entries(data.grades).map(([id, name]) => new Option(name, id)));
   $('quizList').replaceChildren(...data.quizzes.map(q => el('div', { className: 'card' },
     el('h3', { textContent: q.title }),
     el('p', { className: 'muted', textContent: `${data.grades[q.grade]} | ${num(q.questions.length)} سؤال` }),
@@ -70,6 +112,34 @@ const load = async () => {
     }))));
   renderResults();
 };
+function showAiDraft(draft) {
+  aiDraft = draft;
+  $('aiTitle').textContent = draft.title;
+  const questions = draft.questions.map((question, index) => {
+    const fieldset = el('fieldset', {},
+      el('legend', { textContent: `${num(index + 1)}) ${question.text}` }));
+    fieldset.append(...question.options.map((option, optionIndex) => el('p', {
+      textContent: `${optionIndex === 0 ? '✓ الإجابة الصحيحة: ' : 'إجابة: '}${option}`
+    })));
+    return fieldset;
+  });
+  $('aiQuestions').replaceChildren(...questions);
+  $('aiPreview').hidden = false;
+}
+function selectAiTarget() {
+  const target = data?.quizzes.find(quiz => quiz.id === $('aiTarget').value);
+  aiDraft = target ? {
+    title: target.title,
+    grade: target.grade,
+    published: target.published,
+    questions: target.questions
+  } : null;
+  $('aiGrade').value = target?.grade || '1';
+  $('aiCount').value = target?.questions.length || 10;
+  $('aiPublish').checked = target ? target.published : true;
+  $('aiPreview').hidden = true;
+  $('aiStatus').textContent = '';
+}
 function addQuestion(question = { text: '', options: [] }) {
   const box = el('fieldset', {}, el('textarea', { placeholder: 'نص السؤال', value: question.text }));
   ['الإجابة الصح', 'إجابة غلط', 'إجابة غلط (اختياري)', 'إجابة غلط (اختياري)'].forEach((placeholder, i) =>
@@ -122,9 +192,91 @@ function renderResults() {
 }
 $('login').onsubmit = event => {
   event.preventDefault();
-  email = $('email').value;
   $('msg').textContent = '';
-  run(load);
+  run(async () => {
+    await auth('POST', { password: $('password').value });
+    $('password').value = '';
+    await load();
+  });
+};
+$('logout').onclick = () => run(async () => {
+  await auth('DELETE');
+  $('panel').hidden = true;
+  $('login').hidden = false;
+  $('password').value = '';
+  $('msg').textContent = 'تم تسجيل الخروج';
+});
+$('aiTarget').onchange = selectAiTarget;
+$('aiGrade').onchange = () => {
+  if (!$('aiPreview').hidden) {
+    aiDraft = null;
+    $('aiPreview').hidden = true;
+    $('aiStatus').textContent = 'تغيّر الصف؛ جهّز مسودة جديدة قبل الموافقة.';
+  }
+};
+$('aiCount').onchange = () => {
+  if (!$('aiPreview').hidden) {
+    aiDraft = null;
+    $('aiPreview').hidden = true;
+    $('aiStatus').textContent = 'تغيّر عدد الأسئلة؛ جهّز مسودة جديدة قبل الموافقة.';
+  }
+};
+$('aiGenerate').onclick = () => {
+  const prompt = $('aiPrompt').value.trim();
+  if (!prompt) {
+    $('aiStatus').textContent = 'اكتب موضوع الكويز أو التعديل المطلوب.';
+    return;
+  }
+  $('aiGenerate').disabled = true;
+  $('aiTarget').disabled = true;
+  $('aiGrade').disabled = true;
+  $('aiCount').disabled = true;
+  $('aiPrompt').disabled = true;
+  $('aiStatus').textContent = 'جاري تجهيز المسودة…';
+  fetch('/api/assistant', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      mode: 'admin',
+      prompt,
+      grade: $('aiGrade').value,
+      count: Number($('aiCount').value),
+      draft: aiDraft
+    })
+  }).then(async response => {
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error);
+    showAiDraft(result.draft);
+    $('aiStatus').textContent = 'راجع المسودة. لم يتم حفظ أي تغيير بعد.';
+  }).catch(error => {
+    $('aiStatus').textContent = error.message;
+  }).finally(() => {
+    $('aiGenerate').disabled = false;
+    $('aiTarget').disabled = false;
+    $('aiGrade').disabled = false;
+    $('aiCount').disabled = false;
+    $('aiPrompt').disabled = false;
+  });
+};
+$('aiApprove').onclick = () => {
+  $('aiApprove').disabled = true;
+  return run(async () => {
+    if (!aiDraft) throw new Error('جهّز مسودة وراجعها أولًا.');
+    await api('POST', {
+      id: $('aiTarget').value,
+      title: aiDraft.title,
+      grade: $('aiGrade').value,
+      published: $('aiPublish').checked,
+      questions: aiDraft.questions
+    });
+    $('aiStatus').textContent = 'تم حفظ الكويز بعد موافقتك.';
+    aiDraft = null;
+    $('aiPreview').hidden = true;
+    $('aiPrompt').value = '';
+    await load();
+  }).finally(() => {
+    $('aiApprove').disabled = false;
+  });
 };
 $('create').onclick = () => edit();
 $('add').onclick = () => addQuestion();
@@ -147,4 +299,9 @@ $('editor').onsubmit = event => {
     await load();
   });
 };
+auth('GET').then(session => {
+  if (session.authenticated) return run(load);
+}).catch(error => {
+  $('msg').textContent = error.message;
+});
 </script>

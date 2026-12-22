@@ -1,15 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { SEED, GRADES, allQuizzes, validQuiz } from '../lib/quiz.js';
 import { redis, clean, parse, handle } from '../lib/store.js';
-
-const ADMIN_EMAIL = 'anas2181978@gmail.com';
+import { hasAdminSession } from '../lib/admin-auth.js';
 
 export default handle(async (req, res) => {
-  const email = decodeURIComponent(req.headers['x-email'] || '').trim().toLowerCase();
-  if (email !== ADMIN_EMAIL) {
-    await new Promise(done => setTimeout(done, 1000));
-    return res.status(401).json({ error: 'الإيميل ده مش إيميل الأدمن' });
-  }
+  if (!await hasAdminSession(req)) return res.status(401).json({ error: 'سجّل دخول الأدمن أولًا' });
   if (req.method === 'GET') {
     const values = await redis('HVALS', 'results');
     const results = values.map(value => {

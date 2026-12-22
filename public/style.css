@@ -24,4 +24,7 @@ legend{font-weight:700;float:right;width:100%}
 legend+*{clear:both}
 .no{color:#b3141c}
 #msg{text-align:center;font-weight:700;color:var(--wine)}
+.assistant-messages{max-height:55vh;overflow:auto}
+.assistant-message p{white-space:pre-wrap}
+.assistant-user{border-color:var(--gold)}
 [hidden]{display:none!important}

@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700;800&display=swap">
+<link rel="stylesheet" href="/style.css">
+<title>مساعد الطالب</title>
+<body>
+<main>
+<h2>مساعد الطالب</h2>
+<p class="muted">اسأل عن الرياضيات أو طريقة استخدام الاختبارات، والمساعد يقدر يوصلك للكويز المناسب.</p>
+<div id="messages" aria-live="polite" class="assistant-messages">
+  <div class="card assistant-message">أهلًا بيك! اسألني عن أي مسألة رياضيات أو عن الكويزات المتاحة.</div>
+</div>
+<form id="chat">
+<textarea id="prompt" rows="3" maxlength="2000" placeholder="اكتب سؤالك هنا..." required></textarea>
+<button id="send" class="btn">إرسال</button>
+</form>
+<p id="status" role="status" class="muted"></p>
+</main>
+<script src="/common.js"></script>
+<script>
+const messages = [];
+const renderMessage = (role, text, quiz) => {
+  const card = el('div', { className: `card assistant-message${role === 'user' ? ' assistant-user' : ''}` },
+    el('strong', { textContent: role === 'user' ? 'أنت' : 'المساعد' }),
+    el('p', { textContent: text }));
+  if (quiz) card.append(el('a', { className: 'btn', href: `/quiz?id=${encodeURIComponent(quiz.id)}`, textContent: `افتح كويز: ${quiz.title}` }));
+  $('messages').append(card);
+  $('messages').scrollTop = $('messages').scrollHeight;
+};
+$('chat').onsubmit = async event => {
+  event.preventDefault();
+  const text = $('prompt').value.trim();
+  if (!text) return;
+  const history = messages.slice(-19);
+  if (history[0]?.role === 'assistant') history.shift();
+  history.push({ role: 'user', text });
+  messages.push({ role: 'user', text });
+  renderMessage('user', text);
+  $('prompt').value = '';
+  $('send').disabled = true;
+  $('status').textContent = 'المساعد بيفكر…';
+  try {
+    const response = await fetch('/api/assistant', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'student', messages: history })
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'تعذر إرسال السؤال');
+    messages.push({ role: 'assistant', text: data.answer });
+    renderMessage('assistant', data.answer, data.quiz);
+    $('status').textContent = '';
+  } catch (error) {
+    messages.pop();
+    $('status').textContent = error.message;
+  } finally {
+    $('send').disabled = false;
+    $('prompt').focus();
+  }
+};
+</script>
+</body>
+</html>

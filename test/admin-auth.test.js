@@ -1,0 +1,155 @@
+import { afterEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { createAdminSession, destroyAdminSession, hasAdminSession, SESSION_TTL, verifyAdminPassword } from '../lib/admin-auth.js';
+import adminApi from '../api/admin.js';
+import assistantApi from '../api/assistant.js';
+
+const response = () => ({
+  headers: {},
+  setHeader(name, value) { this.headers[name] = value; },
+  status(code) { this.statusCode = code; return this; },
+  json(body) { this.body = body; return this; }
+});
+
+const originalEnv = {
+  ADMIN_PASSWORD: process.env.ADMIN_PASSWORD,
+  GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+  KV_REST_API_URL: process.env.KV_REST_API_URL,
+  KV_REST_API_TOKEN: process.env.KV_REST_API_TOKEN
+};
+const originalFetch = globalThis.fetch;
+
+afterEach(() => {
+  for (const [key, value] of Object.entries(originalEnv)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  globalThis.fetch = originalFetch;
+});
+
+describe('admin authentication', () => {
+  it('stores opaque sessions in Redis with an expiry and supports revocation', async () => {
+    process.env.ADMIN_PASSWORD = 'password';
+    process.env.KV_REST_API_URL = 'https://redis.test';
+    process.env.KV_REST_API_TOKEN = 'test-token';
+    const sessions = new Map();
+    let ttl;
+    globalThis.fetch = async (url, options) => {
+      const [operation, key, value, expiryType, expiry] = JSON.parse(options.body);
+      if (operation === 'SET') {
+        sessions.set(key, value);
+        ttl = expiryType === 'EX' ? expiry : null;
+        return new Response(JSON.stringify({ result: 'OK' }), { status: 200 });
+      }
+      if (operation === 'GET') return new Response(JSON.stringify({ result: sessions.get(key) || null }), { status: 200 });
+      if (operation === 'DEL') return new Response(JSON.stringify({ result: Number(sessions.delete(key)) }), { status: 200 });
+      throw new Error(`Unexpected Redis command: ${operation}`);
+    };
+    const token = await createAdminSession();
+    const req = { headers: { cookie: `other=value; math_admin_session=${token}` } };
+
+    assert.equal(await hasAdminSession(req), true);
+    assert.equal(ttl, SESSION_TTL);
+    assert.equal(await hasAdminSession({ headers: { cookie: `math_admin_session=${token}x` } }), false);
+    await destroyAdminSession(req);
+    assert.equal(await hasAdminSession(req), false);
+  });
+
+  it('compares the configured admin password', () => {
+    process.env.ADMIN_PASSWORD = 'test-pass';
+
+    assert.equal(verifyAdminPassword('test-pass'), true);
+    assert.equal(verifyAdminPassword('incorrect'), false);
+  });
+
+  it('does not accept an email header as admin authentication', async () => {
+    const res = response();
+    await adminApi({ method: 'GET', headers: { 'x-email': 'anas2181978@gmail.com' } }, res);
+
+    assert.equal(res.statusCode, 401);
+  });
+
+  it('rejects unauthenticated access to the admin assistant', async () => {
+    const res = response();
+    await assistantApi({ method: 'POST', headers: {}, body: { mode: 'admin' } }, res);
+
+    assert.equal(res.statusCode, 401);
+  });
+
+  it('returns an admin quiz draft without persisting it before approval', async () => {
+    process.env.ADMIN_PASSWORD = 'password';
+    process.env.GEMINI_API_KEY = 'test-key';
+    process.env.KV_REST_API_URL = 'https://redis.test';
+    process.env.KV_REST_API_TOKEN = 'test-token';
+    const commands = [];
+    globalThis.fetch = async (url, options) => {
+      if (url === 'https://redis.test') {
+        const command = JSON.parse(options.body);
+        commands.push(command[0]);
+        const result = command[0] === 'GET' ? '1' : command[0] === 'SET' ? 'OK' : 1;
+        return new Response(JSON.stringify({ result }), { status: 200 });
+      }
+      return new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ text: JSON.stringify({
+          title: 'اختبار جمع الكسور',
+          questions: [{ text: 'ناتج ١/٢ + ١/٢؟', options: ['١', '١/٢', '٢', '٠'] }]
+        }) }] } }]
+      }), { status: 200 });
+    };
+
+    const token = await createAdminSession();
+    const req = {
+      method: 'POST',
+      headers: { cookie: `math_admin_session=${token}`, 'x-real-ip': '192.0.2.1' },
+      body: { mode: 'admin', prompt: 'جمع الكسور', grade: '1', count: 1 }
+    };
+    const res = response();
+    await assistantApi(req, res);
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.draft.questions.length, 1);
+    assert.equal(commands.includes('HSET'), false);
+  });
+
+  it('does not pass unpublished quizzes into the student assistant or link to them', async () => {
+    process.env.GEMINI_API_KEY = 'test-key';
+    process.env.KV_REST_API_URL = 'https://redis.test';
+    process.env.KV_REST_API_TOKEN = 'test-token';
+    let geminiRequest;
+    globalThis.fetch = async (url, options) => {
+      if (url === 'https://redis.test') {
+        const command = JSON.parse(options.body);
+        const result = command[0] === 'HVALS'
+          ? [JSON.stringify({ id: 'hidden', title: 'معلومات داخلية', grade: '1', published: false, questions: [{ text: 'س', options: ['ص', 'خ'] }] })]
+          : 1;
+        return new Response(JSON.stringify({ result }), { status: 200 });
+      }
+      geminiRequest = JSON.parse(options.body);
+      return new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ text: JSON.stringify({ answer: 'تفضل', quizId: 'hidden' }) }] } }]
+      }), { status: 200 });
+    };
+
+    const res = response();
+    await assistantApi({
+      method: 'POST',
+      headers: { 'x-real-ip': '192.0.2.2' },
+      body: { mode: 'student', messages: [{ role: 'user', text: 'ساعدني' }] }
+    }, res);
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.quiz, null);
+    assert.equal(JSON.stringify(geminiRequest.systemInstruction).includes('معلومات داخلية'), false);
+  });
+
+  it('rejects malformed or non-alternating student chat history', async () => {
+    const res = response();
+    await assistantApi({
+      method: 'POST',
+      headers: {},
+      body: { mode: 'student', messages: [{ role: 'assistant', text: 'رد' }, { role: 'user', text: 'سؤال' }] }
+    }, res);
+
+    assert.equal(res.statusCode, 400);
+  });
+});
