@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { redis, parse, handle } from '../lib/store.js';
 import { createAdminSession, destroyAdminSession, expiredSessionCookie, hasAdminSession, sessionCookie, verifyAdminPassword } from '../lib/admin-auth.js';
+import { adminPassword } from '../lib/secrets.js';
 
 const clientKey = req => createHash('sha256')
   .update(req.headers['x-real-ip'] || req.headers['x-forwarded-for']?.split(',').at(-1).trim() || req.socket?.remoteAddress || 'unknown')
@@ -15,7 +16,7 @@ export default handle(async (req, res) => {
     return res.status(200).json({ ok: true });
   }
   if (req.method !== 'POST') return res.status(405).json({ error: 'method' });
-  if (!process.env.ADMIN_PASSWORD) return res.status(503).json({ error: 'كلمة مرور الأدمن غير مضبوطة في Vercel' });
+  if (!adminPassword()) return res.status(503).json({ error: 'كلمة مرور الأدمن غير مضبوطة في بيئة النشر' });
 
   const key = `admin-login:${clientKey(req)}`;
   const attempts = Number(await redis('INCR', key));

@@ -13,7 +13,9 @@ const response = () => ({
 
 const originalEnv = {
   ADMIN_PASSWORD: process.env.ADMIN_PASSWORD,
+  PASSWORD: process.env.PASSWORD,
   GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+  API_KEY: process.env.API_KEY,
   KV_REST_API_URL: process.env.KV_REST_API_URL,
   KV_REST_API_TOKEN: process.env.KV_REST_API_TOKEN
 };
@@ -60,6 +62,18 @@ describe('admin authentication', () => {
 
     assert.equal(verifyAdminPassword('test-pass'), true);
     assert.equal(verifyAdminPassword('incorrect'), false);
+  });
+
+  it('supports PASSWORD and API_KEY environment names', async () => {
+    delete process.env.ADMIN_PASSWORD;
+    delete process.env.GEMINI_API_KEY;
+    process.env.PASSWORD = 'fallback-password';
+    process.env.API_KEY = 'fallback-api-key';
+
+    assert.equal(verifyAdminPassword('fallback-password'), true);
+    const { adminPassword, geminiApiKey } = await import('../lib/secrets.js');
+    assert.equal(adminPassword(), 'fallback-password');
+    assert.equal(geminiApiKey(), 'fallback-api-key');
   });
 
   it('does not accept an email header as admin authentication', async () => {

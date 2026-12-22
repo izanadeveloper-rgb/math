@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { allQuizzes, GRADES, validQuiz } from '../lib/quiz.js';
 import { hasAdminSession } from '../lib/admin-auth.js';
 import { handle, parse, redis } from '../lib/store.js';
+import { geminiApiKey } from '../lib/secrets.js';
 
 const MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
 const MAX_MESSAGES = 20;
@@ -29,7 +30,7 @@ const messagesFrom = value => {
 };
 
 const gemini = async (contents, instruction, temperature, maxOutputTokens) => {
-  const key = process.env.GEMINI_API_KEY;
+  const key = geminiApiKey();
   if (!key) return { error: 'مساعد الذكاء الاصطناعي غير مُعدّ بعد.' };
   let response;
   try {
