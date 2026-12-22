@@ -2,33 +2,49 @@
 <html lang="ar" dir="rtl">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>منصة الرياضيات</title>
-<style>
-:root{--bg:#fbfcfb;--ink:#14211b;--g:#0b5d32;--line:#cfd8d2;color-scheme:light}
-@media (prefers-color-scheme:dark){:root{--bg:#101a15;--ink:#eef4f0;--g:#62d394;--line:#33443b;color-scheme:dark}}
-body{margin:0;background:var(--bg);color:var(--ink);font:18px/1.7 Tahoma,sans-serif}
-main{max-width:34rem;margin:auto;padding:1rem}
-h1{color:var(--g)}
-a{display:block;color:inherit;text-decoration:none;border:1px solid var(--line);border-radius:10px;padding:1rem;margin:.75rem 0}
-a strong{display:block;color:var(--g)}
-.admin{text-align:center;border:2px solid var(--g);color:var(--g);font-weight:700;margin-top:2rem}
-</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700;800&display=swap">
+<link rel="stylesheet" href="/style.css">
+<title>منصة أ. شريف عرنسة</title>
+<body>
 <main>
+<section class="hero">
 <h1>منصة الرياضيات</h1>
-<p>اختار الكويز اللي عايز تمتحنه.</p>
+<p>مع الأستاذ شريف عرنسة</p>
+<a class="btn alt" href="#quizzes">ابدأ الاختبار</a>
+</section>
+<h2 id="grades">المراحل التعليمية</h2>
+<div id="gradeList"></div>
+<h2 id="quizzes">كويزات جاهزة للحل</h2>
 <div id="list">بيحمّل…</div>
-<a class="admin" href="/admin">دخول المدرس</a>
 </main>
+<script src="/common.js"></script>
 <script>
-fetch('/api/questions').then(r => r.json()).then(quizzes => {
-  document.getElementById('list').replaceChildren(...quizzes.map(q => {
-    const link = document.createElement('a');
-    link.href = `/quiz?id=${q.id}`;
-    const title = document.createElement('strong');
-    title.textContent = q.title;
-    link.append(title, `عدد الأسئلة: ${q.count.toLocaleString('ar-EG')}`);
-    return link;
+let data;
+let selected = '';
+function render() {
+  $('gradeList').replaceChildren(...Object.entries(data.grades).map(([id, name]) => {
+    const card = el('a', { className: `card${selected === id ? ' on' : ''}`, href: '#quizzes' },
+      el('h3', { textContent: name }),
+      el('span', { className: 'muted', textContent: `عدد الكويزات: ${num(data.quizzes.filter(q => q.grade === id).length)}` }));
+    card.onclick = () => {
+      selected = selected === id ? '' : id;
+      render();
+    };
+    return card;
   }));
-}).catch(() => document.getElementById('list').textContent = 'حصلت مشكلة، حدّث الصفحة');
+  const quizzes = data.quizzes.filter(q => !selected || q.grade === selected);
+  $('list').replaceChildren(...quizzes.map(q => el('div', { className: 'card' },
+    el('h3', { textContent: q.title }),
+    el('p', { className: 'muted', textContent: `عدد الأسئلة: ${num(q.count)}` }),
+    el('span', { className: 'tag', textContent: data.grades[q.grade] }),
+    el('br'),
+    el('a', { className: 'btn', href: `/quiz?id=${q.id}`, textContent: 'ابدأ الكويز' }))));
+  if (!quizzes.length) $('list').textContent = 'لسه مفيش كويزات للمرحلة دي';
+}
+fetch('/api/questions').then(async r => {
+  const json = await r.json();
+  if (!r.ok) throw new Error(json.error);
+  data = json;
+  render();
+}).catch(error => $('list').textContent = error.message);
 </script>
-</html>
