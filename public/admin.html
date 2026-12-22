@@ -2,109 +2,149 @@
 <html lang="ar" dir="rtl">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>لوحة المدرس</title>
-<style>
-:root{--bg:#fbfcfb;--ink:#14211b;--g:#0b5d32;--line:#cfd8d2;--r:#b3141c;color-scheme:light}
-@media (prefers-color-scheme:dark){:root{--bg:#101a15;--ink:#eef4f0;--g:#62d394;--line:#33443b;--r:#ff8a8f;color-scheme:dark}}
-body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.7 Tahoma,sans-serif}
-main{max-width:40rem;margin:auto;padding:1rem}
-h1{color:var(--g)}
-a{color:var(--g)}
-input,select,button{font:inherit;padding:.4rem .7rem;margin:.25rem;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
-button{border-color:var(--g);color:var(--g);cursor:pointer}
-article{border-bottom:1px solid var(--line);padding:1rem 0}
-.no{color:var(--r)}
-#msg{color:var(--r)}
-</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700;800&display=swap">
+<link rel="stylesheet" href="/style.css">
+<title>لوحة تحكم الأستاذ</title>
+<body>
 <main>
-<h1>نتايج الطلاب</h1>
+<h2>لوحة تحكم الأستاذ</h2>
 <form id="login">
 <input type="email" id="email" placeholder="بريدك الإلكتروني" required>
-<button>دخول</button>
+<button class="btn">دخول</button>
 </form>
-<p><a href="/">← الرئيسية</a></p>
-<select id="quiz" hidden></select>
-<input id="search" placeholder="دور باسم الطالب أو الفصل" hidden>
 <p id="msg" role="status"></p>
-<div id="list"></div>
+<section id="panel" hidden>
+<button class="btn" id="create">+ إنشاء كويز جديد</button>
+<div id="quizList"></div>
+<h2 id="resultsTitle">النتائج</h2>
+<select id="filter"></select>
+<input id="search" placeholder="دور باسم الطالب أو الفصل">
+<div id="results"></div>
+</section>
+<form id="editor" hidden>
+<input id="qTitle" placeholder="اسم الكويز" maxlength="60" required>
+<select id="qGrade"></select>
+<label><input type="checkbox" id="qPublished"> منشور للطلاب</label>
+<div id="questions"></div>
+<button type="button" class="btn alt" id="add">+ سؤال</button>
+<button class="btn">حفظ الكويز</button>
+<button type="button" class="btn alt" id="cancel">إلغاء</button>
+</form>
 </main>
+<script src="/common.js"></script>
 <script>
-const $ = id => document.getElementById(id);
-const el = (tag, props = {}) => Object.assign(document.createElement(tag), props);
 let email = '';
-let data = { results: [], quizzes: {} };
-
+let data;
+let editing = '';
 const api = async (method = 'GET', body) => {
-  const response = await fetch('/api/admin', {
-    method,
-    headers: { 'x-email': encodeURIComponent(email) },
-    body: body && JSON.stringify(body)
-  });
+  const response = await fetch('/api/admin', { method, headers: { 'x-email': encodeURIComponent(email) }, body: body && JSON.stringify(body) });
   const json = await response.json();
   if (!response.ok) throw new Error(json.error);
   return json;
 };
-
+const run = task => task().catch(error => {
+  $('msg').textContent = error.message;
+  $('msg').scrollIntoView({ block: 'center' });
+});
+const button = (textContent, onclick, extra = 'alt') => el('button', { type: 'button', className: `btn ${extra}`, textContent, onclick });
 const load = async () => {
   data = await api();
   $('login').hidden = true;
-  $('search').hidden = false;
-  const selected = $('quiz').value;
-  $('quiz').replaceChildren(new Option('كل الكويزات', ''), ...Object.entries(data.quizzes).map(([id, q]) => new Option(q.title, id)));
-  $('quiz').value = selected;
-  $('quiz').hidden = false;
-  render();
+  $('editor').hidden = true;
+  $('panel').hidden = false;
+  const chosen = $('filter').value;
+  $('filter').replaceChildren(new Option('كل الكويزات', ''), ...data.quizzes.map(q => new Option(q.title, q.id)));
+  $('filter').value = chosen;
+  $('qGrade').replaceChildren(...Object.entries(data.grades).map(([id, name]) => new Option(name, id)));
+  $('quizList').replaceChildren(...data.quizzes.map(q => el('div', { className: 'card' },
+    el('h3', { textContent: q.title }),
+    el('p', { className: 'muted', textContent: `${data.grades[q.grade]} | ${num(q.questions.length)} سؤال` }),
+    el('span', { className: 'tag', textContent: q.published ? 'منشور' : 'مسودة' }),
+    el('br'),
+    ...(q.published ? [el('a', { className: 'btn alt', href: `/quiz?id=${q.id}`, textContent: 'عرض' })] : []),
+    ' ', button('تعديل', () => edit(q)),
+    ' ', button('النتائج', () => {
+      $('filter').value = q.id;
+      renderResults();
+      $('resultsTitle').scrollIntoView();
+    }))));
+  renderResults();
 };
-
-const run = task => task().catch(error => $('msg').textContent = error.message);
-
-function render() {
+function addQuestion(question = { text: '', options: [] }) {
+  const box = el('fieldset', {}, el('textarea', { placeholder: 'نص السؤال', value: question.text }));
+  ['الإجابة الصح', 'إجابة غلط', 'إجابة غلط (اختياري)', 'إجابة غلط (اختياري)'].forEach((placeholder, i) =>
+    box.append(el('input', { placeholder, value: question.options[i] || '' })));
+  box.append(button('امسح السؤال', () => box.remove()));
+  $('questions').append(box);
+}
+function edit(quiz) {
+  editing = quiz?.id || '';
+  $('qTitle').value = quiz?.title || '';
+  $('qGrade').value = quiz?.grade || '1';
+  $('qPublished').checked = quiz?.published || false;
+  $('questions').replaceChildren();
+  (quiz?.questions || [undefined]).forEach(q => addQuestion(q));
+  $('panel').hidden = true;
+  $('editor').hidden = false;
+  $('msg').textContent = '';
+  scrollTo(0, 0);
+}
+function renderResults() {
   const term = $('search').value.trim();
-  const rows = data.results.filter(r => (!$('quiz').value || r.quiz === $('quiz').value) && `${r.name} ${r.room}`.includes(term));
-  $('msg').textContent = `عدد النتايج: ${rows.length}`;
-  $('list').replaceChildren(...rows.map(r => {
-    const card = el('article');
-    const quiz = data.quizzes[r.quiz];
-    const title = el('h3', { textContent: `${r.name} - ${r.room}` });
-    const info = el('p', { textContent: `${quiz.title} | التصحيح التلقائي: ${r.score} من ${quiz.questions.length} | ${new Date(r.date).toLocaleString('ar-EG')}` });
-    const details = el('details');
-    details.append(el('summary', { textContent: 'إجابات الطالب' }));
-    quiz.questions.forEach((q, i) => {
-      const right = r.answers[i] === q.correct;
-      details.append(el('p', {
-        className: right ? '' : 'no',
-        textContent: `${q.text}: ${r.answers[i]} ${right ? '✓' : `✗ الصح ${q.correct}`}`
-      }));
-    });
+  const rows = data.results.filter(r => (!$('filter').value || r.quiz === $('filter').value) && `${r.name} ${r.room}`.includes(term));
+  $('results').replaceChildren(el('p', { className: 'muted', textContent: `عدد النتايج: ${num(rows.length)}` }), ...rows.map(r => {
+    const details = el('details', {}, el('summary', { textContent: 'إجابات الطالب' }), ...r.items.map(x => el('p', {
+      className: x.answer === x.correct ? '' : 'no',
+      textContent: `${x.text}: ${x.answer} ${x.answer === x.correct ? '✓' : `✗ الصح ${x.correct}`}`
+    })));
     const grade = el('input', { value: r.grade, placeholder: 'درجتك' });
     const note = el('input', { value: r.note, placeholder: 'تقييمك' });
-    const save = el('button', { textContent: 'حفظ' });
-    save.onclick = () => run(async () => {
-      await api('PUT', { id: r.id, grade: grade.value, note: note.value });
-      r.grade = grade.value;
-      r.note = note.value;
-      $('msg').textContent = `اتحفظ تقييم ${r.name}`;
-    });
-    const remove = el('button', { textContent: 'امسح وخليه يعيد' });
-    remove.onclick = () => {
+    const remove = button('امسح وخليه يعيد', () => {
       if (remove.dataset.sure) return run(async () => {
         await api('DELETE', { id: r.id });
         await load();
       });
       remove.dataset.sure = '1';
       remove.textContent = 'دوس تاني للتأكيد';
-    };
-    card.append(title, info, details, grade, note, save, remove);
-    return card;
+    });
+    return el('div', { className: 'card' },
+      el('h3', { textContent: `${r.name} - ${r.room}` }),
+      el('p', { className: 'muted', textContent: `${r.title} | ${num(r.score)} من ${num(r.items.length)} | ${new Date(r.date).toLocaleString('ar-EG')}` }),
+      details, grade, note,
+      button('حفظ', () => run(async () => {
+        await api('PUT', { id: r.id, grade: grade.value, note: note.value });
+        r.grade = grade.value;
+        r.note = note.value;
+        $('msg').textContent = '';
+        alert(`اتحفظ تقييم ${r.name}`);
+      }), ''), ' ', remove);
   }));
 }
-
 $('login').onsubmit = event => {
   event.preventDefault();
   email = $('email').value;
+  $('msg').textContent = '';
   run(load);
 };
-$('search').oninput = render;
-$('quiz').onchange = render;
+$('create').onclick = () => edit();
+$('add').onclick = () => addQuestion();
+$('cancel').onclick = () => {
+  $('editor').hidden = true;
+  $('panel').hidden = false;
+  $('msg').textContent = '';
+};
+$('search').oninput = renderResults;
+$('filter').onchange = renderResults;
+$('editor').onsubmit = event => {
+  event.preventDefault();
+  const questions = [...$('questions').children].map(box => ({
+    text: box.querySelector('textarea').value,
+    options: [...box.querySelectorAll('input')].map(input => input.value)
+  }));
+  run(async () => {
+    await api('POST', { id: editing, title: $('qTitle').value, grade: $('qGrade').value, published: $('qPublished').checked, questions });
+    $('msg').textContent = 'اتحفظ الكويز';
+    await load();
+  });
+};
 </script>
-</html>

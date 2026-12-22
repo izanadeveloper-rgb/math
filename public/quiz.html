@@ -2,76 +2,52 @@
 <html lang="ar" dir="rtl">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>كويز التقريب</title>
-<style>
-:root{--bg:#fbfcfb;--ink:#14211b;--g:#0b5d32;--line:#cfd8d2;--r:#b3141c;color-scheme:light}
-@media (prefers-color-scheme:dark){:root{--bg:#101a15;--ink:#eef4f0;--g:#62d394;--line:#33443b;--r:#ff8a8f;color-scheme:dark}}
-body{margin:0;background:var(--bg);color:var(--ink);font:18px/1.7 Tahoma,sans-serif}
-main{max-width:34rem;margin:auto;padding:1rem}
-h1{color:var(--g)}
-a{color:var(--g)}
-input[type=text],button{font:inherit;box-sizing:border-box;width:100%;padding:.6rem;margin:.4rem 0;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
-button{border:2px solid var(--g);color:var(--g);font-weight:700;cursor:pointer}
-fieldset{border:0;border-bottom:1px solid var(--line);margin:0;padding:1rem 0}
-label.o{display:block;border:1px solid var(--line);border-radius:6px;padding:.3rem .7rem;margin:.25rem}
-label.o:has(:checked){border-color:var(--g);border-width:2px}
-#msg{color:var(--r);font-weight:700;text-align:center}
-</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700;800&display=swap">
+<link rel="stylesheet" href="/style.css">
+<title>الكويز</title>
+<body>
 <main>
-<p><a href="/">← الرئيسية</a></p>
-<h1 id="title">الكويز</h1>
-<form id="f">
-<input type="text" id="name" placeholder="اسمك بالكامل" maxlength="60" required>
-<input type="text" id="room" placeholder="فصلك" maxlength="60" required>
+<h2 id="title"></h2>
+<span class="tag" id="gradeName"></span>
+<form id="f" hidden>
+<input id="name" placeholder="اسمك بالكامل" maxlength="60" required>
+<input id="room" placeholder="فصلك" maxlength="60" required>
 <div id="qs"></div>
-<button id="b">سلّم الكويز</button>
+<button class="btn" id="send">سلّم الكويز</button>
 </form>
-<p id="msg" role="status"></p>
+<p id="msg" role="status">بيحمّل…</p>
 </main>
+<script src="/common.js"></script>
 <script>
-const $ = id => document.getElementById(id);
-let count = 0;
 const quiz = new URLSearchParams(location.search).get('id') || 'rounding';
-
-fetch(`/api/questions?id=${encodeURIComponent(quiz)}`).then(r => r.json()).then(({ title, questions }) => {
-  $('title').textContent = title;
-  document.title = title;
-  count = questions.length;
-  questions.forEach((q, i) => {
-    const set = document.createElement('fieldset');
-    const legend = document.createElement('legend');
-    legend.textContent = `${i + 1}) ${q.text}`;
-    set.append(legend);
-    q.options.forEach(option => {
-      const label = document.createElement('label');
-      label.className = 'o';
-      const input = Object.assign(document.createElement('input'), { type: 'radio', name: `q${i}`, value: option, required: true });
-      label.append(input, ` ${option}`);
-      set.append(label);
-    });
-    $('qs').append(set);
-  });
-}).catch(() => $('msg').textContent = 'الأسئلة ما حمّلتش، حدّث الصفحة');
-
+let count = 0;
+const read = async response => {
+  const json = await response.json();
+  if (!response.ok) throw new Error(json.error);
+  return json;
+};
+fetch(`/api/questions?id=${encodeURIComponent(quiz)}`).then(read).then(data => {
+  count = data.questions.length;
+  $('title').textContent = document.title = data.title;
+  $('gradeName').textContent = data.grade;
+  $('qs').append(...data.questions.map((q, i) => el('fieldset', {},
+    el('legend', { textContent: `${num(i + 1)}) ${q.text}` }),
+    ...q.options.map(value => el('label', { className: 'o' },
+      el('input', { type: 'radio', name: `q${i}`, value, required: true }), ` ${value}`)))));
+  $('f').hidden = false;
+  $('msg').textContent = '';
+}).catch(error => $('msg').textContent = error.message);
 $('f').onsubmit = async event => {
   event.preventDefault();
-  if (!count) return;
-  const button = $('b');
-  button.disabled = true;
+  $('send').disabled = true;
   const answers = Array.from({ length: count }, (_, i) => document.querySelector(`[name=q${i}]:checked`).value);
   try {
-    const response = await fetch('/api/submit', {
-      method: 'POST',
-      body: JSON.stringify({ quiz, name: $('name').value, room: $('room').value, answers })
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error);
+    const data = await read(await fetch('/api/submit', { method: 'POST', body: JSON.stringify({ quiz, name: $('name').value, room: $('room').value, answers }) }));
     $('f').hidden = true;
-    $('msg').textContent = `تم التسليم. درجتك: ${data.score} من ${data.total}`;
+    $('msg').textContent = `تم التسليم. درجتك: ${num(data.score)} من ${num(data.total)}`;
   } catch (error) {
     $('msg').textContent = error.message;
-    button.disabled = false;
+    $('send').disabled = false;
   }
 };
 </script>
-</html>
