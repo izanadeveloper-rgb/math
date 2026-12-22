@@ -14,8 +14,10 @@ const response = () => ({
 const originalEnv = {
   ADMIN_PASSWORD: process.env.ADMIN_PASSWORD,
   PASSWORD: process.env.PASSWORD,
+  password: process.env.password,
   GEMINI_API_KEY: process.env.GEMINI_API_KEY,
   API_KEY: process.env.API_KEY,
+  api_key: process.env.api_key,
   KV_REST_API_URL: process.env.KV_REST_API_URL,
   KV_REST_API_TOKEN: process.env.KV_REST_API_TOKEN
 };
@@ -74,6 +76,20 @@ describe('admin authentication', () => {
     const { adminPassword, geminiApiKey } = await import('../lib/secrets.js');
     assert.equal(adminPassword(), 'fallback-password');
     assert.equal(geminiApiKey(), 'fallback-api-key');
+  });
+
+  it('supports lowercase Vercel environment variable names', async () => {
+    delete process.env.ADMIN_PASSWORD;
+    delete process.env.PASSWORD;
+    delete process.env.GEMINI_API_KEY;
+    delete process.env.API_KEY;
+    process.env.password = 'lowercase-password';
+    process.env.api_key = 'lowercase-api-key';
+
+    assert.equal(verifyAdminPassword('lowercase-password'), true);
+    const { adminPassword, geminiApiKey } = await import('../lib/secrets.js');
+    assert.equal(adminPassword(), 'lowercase-password');
+    assert.equal(geminiApiKey(), 'lowercase-api-key');
   });
 
   it('does not accept an email header as admin authentication', async () => {
