@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>منصة الرياضيات</title>
+<style>
+:root{--bg:#fbfcfb;--ink:#14211b;--g:#0b5d32;--line:#cfd8d2;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#101a15;--ink:#eef4f0;--g:#62d394;--line:#33443b;color-scheme:dark}}
+body{margin:0;background:var(--bg);color:var(--ink);font:18px/1.7 Tahoma,sans-serif}
+main{max-width:34rem;margin:auto;padding:1rem}
+h1{color:var(--g)}
+a{display:block;color:inherit;text-decoration:none;border:1px solid var(--line);border-radius:10px;padding:1rem;margin:.75rem 0}
+a strong{display:block;color:var(--g)}
+.admin{text-align:center;border:2px solid var(--g);color:var(--g);font-weight:700;margin-top:2rem}
+</style>
+<main>
+<h1>منصة الرياضيات</h1>
+<p>اختار الكويز اللي عايز تمتحنه.</p>
+<div id="list">بيحمّل…</div>
+<a class="admin" href="/admin">دخول المدرس</a>
+</main>
+<script>
+fetch('/api/questions').then(r => r.json()).then(quizzes => {
+  document.getElementById('list').replaceChildren(...quizzes.map(q => {
+    const link = document.createElement('a');
+    link.href = `/quiz?id=${q.id}`;
+    const title = document.createElement('strong');
+    title.textContent = q.title;
+    link.append(title, `عدد الأسئلة: ${q.count.toLocaleString('ar-EG')}`);
+    return link;
+  }));
+}).catch(() => document.getElementById('list').textContent = 'حصلت مشكلة، حدّث الصفحة');
+</script>
+</html>

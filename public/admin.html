@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>لوحة المدرس</title>
+<style>
+:root{--bg:#fbfcfb;--ink:#14211b;--g:#0b5d32;--line:#cfd8d2;--r:#b3141c;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#101a15;--ink:#eef4f0;--g:#62d394;--line:#33443b;--r:#ff8a8f;color-scheme:dark}}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.7 Tahoma,sans-serif}
+main{max-width:40rem;margin:auto;padding:1rem}
+h1{color:var(--g)}
+a{color:var(--g)}
+input,select,button{font:inherit;padding:.4rem .7rem;margin:.25rem;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+button{border-color:var(--g);color:var(--g);cursor:pointer}
+article{border-bottom:1px solid var(--line);padding:1rem 0}
+.no{color:var(--r)}
+#msg{color:var(--r)}
+</style>
+<main>
+<h1>نتايج الطلاب</h1>
+<form id="login">
+<input type="email" id="email" placeholder="بريدك الإلكتروني" required>
+<button>دخول</button>
+</form>
+<p><a href="/">← الرئيسية</a></p>
+<select id="quiz" hidden></select>
+<input id="search" placeholder="دور باسم الطالب أو الفصل" hidden>
+<p id="msg" role="status"></p>
+<div id="list"></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}) => Object.assign(document.createElement(tag), props);
+let email = '';
+let data = { results: [], quizzes: {} };
+
+const api = async (method = 'GET', body) => {
+  const response = await fetch('/api/admin', {
+    method,
+    headers: { 'x-email': encodeURIComponent(email) },
+    body: body && JSON.stringify(body)
+  });
+  const json = await response.json();
+  if (!response.ok) throw new Error(json.error);
+  return json;
+};
+
+const load = async () => {
+  data = await api();
+  $('login').hidden = true;
+  $('search').hidden = false;
+  const selected = $('quiz').value;
+  $('quiz').replaceChildren(new Option('كل الكويزات', ''), ...Object.entries(data.quizzes).map(([id, q]) => new Option(q.title, id)));
+  $('quiz').value = selected;
+  $('quiz').hidden = false;
+  render();
+};
+
+const run = task => task().catch(error => $('msg').textContent = error.message);
+
+function render() {
+  const term = $('search').value.trim();
+  const rows = data.results.filter(r => (!$('quiz').value || r.quiz === $('quiz').value) && `${r.name} ${r.room}`.includes(term));
+  $('msg').textContent = `عدد النتايج: ${rows.length}`;
+  $('list').replaceChildren(...rows.map(r => {
+    const card = el('article');
+    const quiz = data.quizzes[r.quiz];
+    const title = el('h3', { textContent: `${r.name} - ${r.room}` });
+    const info = el('p', { textContent: `${quiz.title} | التصحيح التلقائي: ${r.score} من ${quiz.questions.length} | ${new Date(r.date).toLocaleString('ar-EG')}` });
+    const details = el('details');
+    details.append(el('summary', { textContent: 'إجابات الطالب' }));
+    quiz.questions.forEach((q, i) => {
+      const right = r.answers[i] === q.correct;
+      details.append(el('p', {
+        className: right ? '' : 'no',
+        textContent: `${q.text}: ${r.answers[i]} ${right ? '✓' : `✗ الصح ${q.correct}`}`
+      }));
+    });
+    const grade = el('input', { value: r.grade, placeholder: 'درجتك' });
+    const note = el('input', { value: r.note, placeholder: 'تقييمك' });
+    const save = el('button', { textContent: 'حفظ' });
+    save.onclick = () => run(async () => {
+      await api('PUT', { id: r.id, grade: grade.value, note: note.value });
+      r.grade = grade.value;
+      r.note = note.value;
+      $('msg').textContent = `اتحفظ تقييم ${r.name}`;
+    });
+    const remove = el('button', { textContent: 'امسح وخليه يعيد' });
+    remove.onclick = () => {
+      if (remove.dataset.sure) return run(async () => {
+        await api('DELETE', { id: r.id });
+        await load();
+      });
+      remove.dataset.sure = '1';
+      remove.textContent = 'دوس تاني للتأكيد';
+    };
+    card.append(title, info, details, grade, note, save, remove);
+    return card;
+  }));
+}
+
+$('login').onsubmit = event => {
+  event.preventDefault();
+  email = $('email').value;
+  run(load);
+};
+$('search').oninput = render;
+$('quiz').onchange = render;
+</script>
+</html>
