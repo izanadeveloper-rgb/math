@@ -125,6 +125,7 @@ function showAiDraft(draft) {
     fieldset.append(...question.options.map((option, optionIndex) => el('p', {
       textContent: `${optionIndex === 0 ? '✓ الإجابة الصحيحة: ' : 'إجابة: '}${option}`
     })));
+    if (question.explanation) fieldset.append(el('p', { className: 'muted', textContent: `الشرح: ${question.explanation}` }));
     return fieldset;
   });
   $('aiQuestions').replaceChildren(...questions);
@@ -148,6 +149,7 @@ function addQuestion(question = { text: '', options: [] }) {
   const box = el('fieldset', {}, el('textarea', { placeholder: 'نص السؤال', value: question.text }));
   ['الإجابة الصح', 'إجابة غلط', 'إجابة غلط (اختياري)', 'إجابة غلط (اختياري)'].forEach((placeholder, i) =>
     box.append(el('input', { placeholder, value: question.options[i] || '' })));
+  box.append(el('textarea', { placeholder: 'شرح الإجابة الصحيحة (اختياري)', value: question.explanation || '', rows: 2 }));
   box.append(button('امسح السؤال', () => box.remove()));
   $('questions').append(box);
 }
@@ -169,7 +171,7 @@ function renderResults() {
   $('results').replaceChildren(el('p', { className: 'muted', textContent: `عدد النتايج: ${num(rows.length)}` }), ...rows.map(r => {
     const details = el('details', {}, el('summary', { textContent: 'إجابات الطالب' }), ...r.items.map(x => el('p', {
       className: x.answer === x.correct ? '' : 'no',
-      textContent: `${x.text}: ${x.answer} ${x.answer === x.correct ? '✓' : `✗ الصح ${x.correct}`}`
+      textContent: `${x.text}: ${x.answer} ${x.answer === x.correct ? '✓' : `✗ الصح ${x.correct}${x.explanation ? ` | ${x.explanation}` : ''}`}`
     })));
     const grade = el('input', { value: r.grade, placeholder: 'درجتك' });
     const note = el('input', { value: r.note, placeholder: 'تقييمك' });
@@ -320,10 +322,15 @@ $('search').oninput = renderResults;
 $('filter').onchange = renderResults;
 $('editor').onsubmit = event => {
   event.preventDefault();
-  const questions = [...$('questions').children].map(box => ({
-    text: box.querySelector('textarea').value,
-    options: [...box.querySelectorAll('input')].map(input => input.value)
-  }));
+  const questions = [...$('questions').children].map(box => {
+    const textareas = box.querySelectorAll('textarea');
+    const question = {
+      text: textareas[0].value,
+      options: [...box.querySelectorAll('input')].map(input => input.value)
+    };
+    if (textareas[1]?.value.trim()) question.explanation = textareas[1].value.trim();
+    return question;
+  });
   run(async () => {
     await api('POST', { id: editing, title: $('qTitle').value, grade: $('qGrade').value, published: $('qPublished').checked, questions });
     $('msg').textContent = 'اتحفظ الكويز';
