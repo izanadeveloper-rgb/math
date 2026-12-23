@@ -21,7 +21,11 @@
 <select id="aiTarget"><option value="">إنشاء كويز جديد</option></select>
 <select id="aiGrade"></select>
 <input id="aiCount" type="number" min="1" max="50" value="10" aria-label="عدد الأسئلة">
-<textarea id="aiPrompt" rows="3" maxlength="2000" placeholder="اكتب موضوع الكويز والمستوى وأي تفاصيل مطلوبة..."></textarea>
+<label for="aiFile">استيراد أسئلة من ملف HTML (اختياري)</label>
+<input id="aiFile" type="file" accept=".html,.htm,text/html">
+<textarea id="aiSourceHtml" rows="6" maxlength="50000" placeholder="أو الصق محتوى ملف HTML هنا (حد أقصى ٥٠ ألف حرف)..."></textarea>
+<p class="muted">سيُرسل محتوى الملف إلى مزوّد الذكاء الاصطناعي لمعالجته، وقد تشمل الخوادم الاحتياطية. لن يُنفذ أي كود بداخله؛ راجع الإجابات قبل الموافقة.</p>
+<textarea id="aiPrompt" rows="3" maxlength="2000" placeholder="اكتب موضوع الكويز أو أي توجيهات إضافية... (اختياري عند إرفاق ملف)"></textarea>
 <button class="btn" id="aiGenerate" type="button">جهّز المسودة</button>
 <p id="aiStatus" role="status" class="muted"></p>
 <div id="aiPreview" hidden>
@@ -221,10 +225,30 @@ $('aiCount').onchange = () => {
     $('aiStatus').textContent = 'تغيّر عدد الأسئلة؛ جهّز مسودة جديدة قبل الموافقة.';
   }
 };
+$('aiPrompt').oninput = $('aiSourceHtml').oninput = () => {
+  if (!$('aiPreview').hidden) {
+    aiDraft = null;
+    $('aiPreview').hidden = true;
+    $('aiStatus').textContent = 'تغيّر مصدر الأسئلة أو التوجيهات؛ جهّز مسودة جديدة قبل الموافقة.';
+  }
+};
+$('aiFile').onchange = async () => {
+  const file = $('aiFile').files[0];
+  if (!file) return;
+  if (file.size > 50000) {
+    $('aiFile').value = '';
+    $('aiStatus').textContent = 'حجم ملف HTML يجب ألا يتجاوز ٥٠ ألف بايت.';
+    return;
+  }
+  $('aiSourceHtml').value = await file.text();
+  $('aiSourceHtml').dispatchEvent(new Event('input'));
+  $('aiStatus').textContent = 'تم تحميل الملف. اختر الصف وعدد الأسئلة ثم جهّز المسودة.';
+};
 $('aiGenerate').onclick = () => {
   const prompt = $('aiPrompt').value.trim();
-  if (!prompt) {
-    $('aiStatus').textContent = 'اكتب موضوع الكويز أو التعديل المطلوب.';
+  const sourceHtml = $('aiSourceHtml').value.trim();
+  if (!prompt && !sourceHtml) {
+    $('aiStatus').textContent = 'اكتب موضوع الكويز أو أضف ملف HTML.';
     return;
   }
   $('aiGenerate').disabled = true;
@@ -232,6 +256,8 @@ $('aiGenerate').onclick = () => {
   $('aiGrade').disabled = true;
   $('aiCount').disabled = true;
   $('aiPrompt').disabled = true;
+  $('aiSourceHtml').disabled = true;
+  $('aiFile').disabled = true;
   $('aiStatus').textContent = 'جاري تجهيز المسودة…';
   fetch('/api/assistant', {
     method: 'POST',
@@ -239,6 +265,7 @@ $('aiGenerate').onclick = () => {
     body: JSON.stringify({
       mode: 'admin',
       prompt,
+      sourceHtml,
       grade: $('aiGrade').value,
       count: Number($('aiCount').value),
       draft: aiDraft
@@ -256,6 +283,8 @@ $('aiGenerate').onclick = () => {
     $('aiGrade').disabled = false;
     $('aiCount').disabled = false;
     $('aiPrompt').disabled = false;
+    $('aiSourceHtml').disabled = false;
+    $('aiFile').disabled = false;
   });
 };
 $('aiApprove').onclick = () => {
@@ -273,6 +302,8 @@ $('aiApprove').onclick = () => {
     aiDraft = null;
     $('aiPreview').hidden = true;
     $('aiPrompt').value = '';
+    $('aiSourceHtml').value = '';
+    $('aiFile').value = '';
     await load();
   }).finally(() => {
     $('aiApprove').disabled = false;

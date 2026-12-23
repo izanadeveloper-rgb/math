@@ -141,6 +141,104 @@ describe('admin authentication', () => {
     assert.equal(commands.includes('HSET'), false);
   });
 
+  it('extracts an HTML quiz into a reviewable draft using Gemini', async () => {
+    process.env.ADMIN_PASSWORD = 'password';
+    process.env.GEMINI_API_KEY = 'test-key';
+    process.env.KV_REST_API_URL = 'https://redis.test';
+    process.env.KV_REST_API_TOKEN = 'test-token';
+    const commands = [];
+    let geminiRequest;
+    let alternateCalled = false;
+    globalThis.fetch = async (url, options) => {
+      if (url === 'https://redis.test') {
+        const command = JSON.parse(options.body);
+        commands.push(command[0]);
+        const result = command[0] === 'GET' ? '1' : command[0] === 'INCR' ? 1 : 1;
+        return new Response(JSON.stringify({ result }), { status: 200 });
+      }
+      if (String(url).startsWith('https://generativelanguage.googleapis.com/')) {
+        geminiRequest = JSON.parse(options.body);
+        return new Response(JSON.stringify({
+          candidates: [{ content: { parts: [{ text: JSON.stringify({
+            title: 'كويز تقسيم القطعة المستقيمة',
+            questions: [{ text: 'منتصف أ ب حيث أ (٢، ٣) وب (٦، ٧)؟', options: ['(٤، ٥)', '(٢، ٥)', '(٨، ١٠)', '(٤، ٧)'] }]
+          }) }] } }]
+        }), { status: 200 });
+      }
+      alternateCalled = true;
+      throw new Error('HTML must not be sent to alternate AI providers');
+    };
+
+    const token = await createAdminSession();
+    const html = '<title>كويز تقسيم القطعة</title><script>const Q=[["منتصف أ ب؟","(٤، ٥)","(٢، ٥)"]];</script>';
+    const res = response();
+    await assistantApi({
+      method: 'POST',
+      headers: { cookie: `math_admin_session=${token}`, 'x-real-ip': '192.0.2.4' },
+      body: { mode: 'admin', sourceHtml: html, grade: '1', count: 1 }
+    }, res);
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.draft.title, 'كويز تقسيم القطعة المستقيمة');
+    assert.equal(res.body.draft.questions.length, 1);
+    assert.equal(geminiRequest.contents.some(message => message.parts[0].text.includes(html)), true);
+    assert.equal(alternateCalled, false);
+    assert.equal(commands.includes('HSET'), false);
+  });
+
+  it('uses an alternate AI provider for HTML extraction when Gemini fails', async () => {
+    process.env.ADMIN_PASSWORD = 'password';
+    process.env.GEMINI_API_KEY = 'test-key';
+    process.env.KV_REST_API_URL = 'https://redis.test';
+    process.env.KV_REST_API_TOKEN = 'test-token';
+    let alternateUrl;
+    globalThis.fetch = async url => {
+      if (url === 'https://redis.test') return new Response(JSON.stringify({ result: '1' }), { status: 200 });
+      if (String(url).startsWith('https://generativelanguage.googleapis.com/')) return new Response('{}', { status: 503 });
+      alternateUrl = new URL(url);
+      return new Response(JSON.stringify({
+        success: true,
+        reply: JSON.stringify({
+          title: 'كويز تقسيم القطعة',
+          questions: [{ text: 'منتصف أ ب؟', options: ['(٤، ٥)', '(٢، ٥)'] }]
+        })
+      }), { status: 200 });
+    };
+
+    const token = await createAdminSession();
+    const html = '<title>Quiz</title><script>const Q=[["منتصف أ ب؟","(٤، ٥)","(٢، ٥)"]];</script>';
+    const res = response();
+    await assistantApi({
+      method: 'POST',
+      headers: { cookie: `math_admin_session=${token}`, 'x-real-ip': '192.0.2.5' },
+      body: { mode: 'admin', sourceHtml: html, grade: '1', count: 1 }
+    }, res);
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.draft.title, 'كويز تقسيم القطعة');
+    assert.equal(alternateUrl.origin, 'https://api.nezuko-wa.web.id');
+    assert.equal(alternateUrl.pathname, '/api/ai/qwen');
+    assert.match(alternateUrl.searchParams.get('prompt'), /const Q=/);
+    assert.match(alternateUrl.searchParams.get('prompt'), /منتصف أ ب/);
+  });
+
+  it('rejects HTML source larger than the supported limit', async () => {
+    process.env.ADMIN_PASSWORD = 'password';
+    process.env.KV_REST_API_URL = 'https://redis.test';
+    process.env.KV_REST_API_TOKEN = 'test-token';
+    globalThis.fetch = async () => new Response(JSON.stringify({ result: '1' }), { status: 200 });
+
+    const token = await createAdminSession();
+    const res = response();
+    await assistantApi({
+      method: 'POST',
+      headers: { cookie: `math_admin_session=${token}` },
+      body: { mode: 'admin', sourceHtml: 'x'.repeat(50001), grade: '1', count: 1 }
+    }, res);
+
+    assert.equal(res.statusCode, 400);
+  });
+
   it('does not pass unpublished quizzes into the student assistant or link to them', async () => {
     process.env.GEMINI_API_KEY = 'test-key';
     process.env.KV_REST_API_URL = 'https://redis.test';
