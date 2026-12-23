@@ -17,7 +17,12 @@ export default handle(async (req, res) => {
   const id = randomUUID();
   const key = JSON.stringify(quizId === 'rounding' ? [name, room] : [name, room, quizId]);
   if (!await redis('HSETNX', 'names', key, id)) return res.status(409).json({ error: 'الاسم ده امتحن قبل كده، كلم المدرس' });
-  const items = quiz.questions.map((q, i) => ({ text: q.text, answer: answers[i], correct: q.options[0] }));
+  const items = quiz.questions.map((q, i) => ({
+    text: q.text,
+    answer: answers[i],
+    correct: q.options[0],
+    ...(q.explanation ? { explanation: q.explanation } : {})
+  }));
   const score = items.filter(x => x.answer === x.correct).length;
   try {
     await redis('HSET', 'results', id, JSON.stringify({ id, quiz: quizId, title: quiz.title, name, room, items, score, grade: '', note: '', date: new Date().toISOString() }));
@@ -25,5 +30,5 @@ export default handle(async (req, res) => {
     await redis('HDEL', 'names', key);
     throw error;
   }
-  res.status(200).json({ score, total: items.length });
+  res.status(200).json({ score, total: items.length, items });
 });

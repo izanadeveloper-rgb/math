@@ -15,6 +15,7 @@
 <div id="qs"></div>
 <button class="btn" id="send">سلّم الكويز</button>
 </form>
+<section id="review" hidden></section>
 <p id="msg" role="status">بيحمّل…</p>
 </main>
 <script src="/common.js"></script>
@@ -45,6 +46,47 @@ $('f').onsubmit = async event => {
     const data = await read(await fetch('/api/submit', { method: 'POST', body: JSON.stringify({ quiz, name: $('name').value, room: $('room').value, answers }) }));
     $('f').hidden = true;
     $('msg').textContent = `تم التسليم. درجتك: ${num(data.score)} من ${num(data.total)}`;
+    $('review').hidden = false;
+    const cards = data.items.map((item, index) => {
+      const correct = item.answer === item.correct;
+      const card = el('div', { className: 'card' },
+        el('h3', { textContent: `${num(index + 1)}) ${item.text}` }),
+        el('p', { className: correct ? 'tag' : 'no', textContent: correct ? 'إجابتك صح ✓' : 'إجابتك غلط ✗' }),
+        el('p', { textContent: `إجابتك: ${item.answer}` }),
+        el('p', { textContent: `الإجابة الصحيحة: ${item.correct}` }));
+      const explanation = item.explanation
+        ? el('p', { className: 'muted', textContent: item.explanation })
+        : el('p', { className: 'muted', textContent: 'جاري شرح الإجابة الصحيحة…' });
+      if (!correct) card.append(explanation);
+      card.dataset.reviewIndex = String(index);
+      card.dataset.staticExplanation = item.explanation ? '1' : '0';
+      return card;
+    });
+    $('review').replaceChildren(
+      el('h2', { textContent: 'تصحيح الإجابات' }),
+      ...cards
+    );
+    const wrongItems = data.items.filter(item => item.answer !== item.correct && !item.explanation);
+    if (wrongItems.length) {
+      fetch('/api/assistant', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'review', items: data.items })
+      }).then(read).then(review => {
+        for (const result of review.explanations) {
+          const card = [...$('review').children].find(node => node.dataset?.reviewIndex === String(result.index));
+          if (!card) continue;
+          const current = card.querySelector('p.muted');
+          if (current) current.textContent = result.explanation;
+        }
+      }).catch(() => {
+        for (const card of [...$('review').children]) {
+          if (card.dataset?.staticExplanation !== '0') continue;
+          const current = card.querySelector('p.muted');
+          if (current && card.dataset.reviewIndex !== undefined) current.textContent = 'الإجابة الصحيحة معروضة أعلى؛ راجع طريقة الحل أو اسأل مساعد الطالب عن هذا السؤال.';
+        }
+      });
+    }
   } catch (error) {
     $('msg').textContent = error.message;
     $('send').disabled = false;

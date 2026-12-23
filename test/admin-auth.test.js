@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { createAdminSession, destroyAdminSession, hasAdminSession, SESSION_TTL, verifyAdminPassword } from '../lib/admin-auth.js';
 import adminApi from '../api/admin.js';
 import assistantApi from '../api/assistant.js';
+import submitApi from '../api/submit.js';
+import { SEED } from '../lib/quiz.js';
 
 const response = () => ({
   headers: {},
@@ -237,6 +239,66 @@ describe('admin authentication', () => {
     }, res);
 
     assert.equal(res.statusCode, 400);
+  });
+
+  it('returns wrong and correct answers with AI review explanations', async () => {
+    process.env.GEMINI_API_KEY = 'test-key';
+    process.env.KV_REST_API_URL = 'https://redis.test';
+    process.env.KV_REST_API_TOKEN = 'test-token';
+    let geminiRequest;
+    globalThis.fetch = async (url, options) => {
+      if (url === 'https://redis.test') {
+        const command = JSON.parse(options.body);
+        if (command[0] === 'HVALS') return new Response(JSON.stringify({ result: [] }), { status: 200 });
+        if (command[0] === 'INCR') return new Response(JSON.stringify({ result: 1 }), { status: 200 });
+        if (command[0] === 'EXPIRE') return new Response(JSON.stringify({ result: 1 }), { status: 200 });
+        return new Response(JSON.stringify({ result: command[0] === 'HSETNX' ? 1 : 'OK' }), { status: 200 });
+      }
+      geminiRequest = JSON.parse(options.body);
+      return new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ text: JSON.stringify({
+          explanations: [{ index: 0, explanation: 'الإجابة ٢ ليست الصحيحة لأن مجموع ١ + ١ يساوي ٢، والإجابة الصحيحة هي ٢ بالفعل.' }]
+        }) }] } }]
+      }), { status: 200 });
+    };
+
+    const res = response();
+    await assistantApi({
+      method: 'POST',
+      headers: { 'x-real-ip': '192.0.2.6' },
+      body: {
+        mode: 'review',
+        items: [{ text: 'ناتج ١ + ١؟', answer: '٣', correct: '٢' }]
+      }
+    }, res);
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.explanations[0].index, 0);
+    assert.match(res.body.explanations[0].explanation, /الإجابة ٢/);
+    assert.equal(JSON.stringify(geminiRequest.contents).includes('٣'), true);
+  });
+
+  it('includes submitted answers in the result response', async () => {
+    process.env.KV_REST_API_URL = 'https://redis.test';
+    process.env.KV_REST_API_TOKEN = 'test-token';
+    globalThis.fetch = async (url, options) => {
+      const command = JSON.parse(options.body);
+      if (command[0] === 'HVALS') return new Response(JSON.stringify({ result: [] }), { status: 200 });
+      if (command[0] === 'HSETNX') return new Response(JSON.stringify({ result: 1 }), { status: 200 });
+      if (command[0] === 'HSET') return new Response(JSON.stringify({ result: 1 }), { status: 200 });
+      return new Response(JSON.stringify({ result: null }), { status: 200 });
+    };
+
+    const res = response();
+    await submitApi({
+      method: 'POST',
+      headers: {},
+      body: { quiz: 'errors', name: 'طالب', room: 'ف١', answers: SEED.errors.questions.map(question => question.options[0]) }
+    }, res);
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.total, SEED.errors.questions.length);
+    assert.equal(Array.isArray(res.body.items), true);
   });
 
   it('does not pass unpublished quizzes into the student assistant or link to them', async () => {
