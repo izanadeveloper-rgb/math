@@ -28,3 +28,11 @@ legend+*{clear:both}
 .assistant-message p{white-space:pre-wrap}
 .assistant-user{border-color:var(--gold)}
 [hidden]{display:none!important}
+.videos-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75rem}
+.video-card{overflow:hidden;padding:0}
+.video-card a{color:inherit;text-decoration:none}
+.video-card iframe{display:block;width:100%;aspect-ratio:16/9;border:0;background:#000}
+.video-card h3{font-size:.95rem;margin:.75rem .75rem .35rem}
+.video-card .muted{margin:.35rem .75rem .75rem}
+.video-actions{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center}
+@media(max-width:38rem){.videos-grid{grid-template-columns:1fr}}

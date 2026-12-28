@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700;800&display=swap">
+<link rel="stylesheet" href="/style.css">
+<title>فيديوهات الأستاذ شريف عرنسة</title>
+<body>
+<main>
+<section class="hero">
+  <h1>فيديوهات الأستاذ شريف عرنسة</h1>
+  <p>شروحات الرياضيات وأحدث الدروس من قناة شريف أورنسا ماث</p>
+</section>
+<section>
+  <h2>أحدث الفيديوهات</h2>
+  <div class="video-actions">
+    <a class="btn" href="https://youtube.com/@sheriforansamath" target="_blank" rel="noopener">افتح قناة شريف عرنسة</a>
+    <a class="btn alt" href="https://www.youtube.com/@sheriforansamath/videos" target="_blank" rel="noopener">عرض كل الفيديوهات</a>
+  </div>
+  <p id="status" class="muted" role="status">بيحمّل أحدث الفيديوهات…</p>
+  <div id="videos" class="videos-grid"></div>
+</section>
+</main>
+<script src="/common.js"></script>
+<script>
+fetch('/api/videos').then(async response => {
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error);
+  if (!data.videos.length) throw new Error('لسه ما وصلناش فيديوهات القناة');
+  $('status').textContent = '';
+  $('videos').replaceChildren(...data.videos.map(video => {
+    const card = el('article', { className: 'card video-card' });
+    const iframe = el('iframe', {
+      src: `https://www.youtube.com/embed/${encodeURIComponent(video.id)}?rel=0`,
+      title: video.title,
+      loading: 'lazy',
+      allow: 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share',
+      referrerPolicy: 'strict-origin-when-cross-origin',
+      allowFullscreen: true
+    });
+    card.append(
+      iframe,
+      el('h3', { textContent: video.title }),
+      el('p', { className: 'muted', textContent: new Date(video.published).toLocaleDateString('ar-EG') }),
+      el('a', { className: 'btn alt', href: video.url, target: '_blank', rel: 'noopener', textContent: 'شاهد على يوتيوب' })
+    );
+    return card;
+  }));
+}).catch(error => {
+  $('status').textContent = error.message;
+});
+</script>
+</body>
+</html>
